@@ -35,8 +35,8 @@ sudo pacman -S dialog
 Clone the repository and run the self-installer:
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/sshmenu.git
+# Clone the repository (use your Git URL)
+git clone <repository-url> sshmenu
 cd sshmenu
 
 # Run self-installer
@@ -60,8 +60,8 @@ The installer will:
 If you prefer manual installation:
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/sshmenu.git
+# Clone the repository (use your Git URL)
+git clone <repository-url> sshmenu
 cd sshmenu
 
 # Make executable
