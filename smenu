@@ -1,0 +1,204 @@
+#!/bin/bash
+
+VERSION="1.0.1"
+
+# Help function
+show_help() {
+    cat << EOF
+sshmenu v$VERSION - Interactive SSH connection manager
+
+USAGE:
+    smenu [OPTIONS]
+
+OPTIONS:
+    --install       Install smenu by adding an alias to ~/.bashrc
+    --uninstall     Remove smenu alias from ~/.bashrc
+    --help, -h      Show this help message
+    --version, -v   Show version information
+
+DESCRIPTION:
+    Interactive menu to quickly connect to SSH hosts from your ~/.ssh/config
+
+EXAMPLES:
+    smenu                 # Launch interactive menu
+    smenu --install       # Install as shell alias
+    smenu --uninstall     # Remove shell alias
+
+LICENSE:
+    GNU General Public License v3.0 or later
+    https://www.gnu.org/licenses/gpl-3.0.html
+
+EOF
+}
+
+# Uninstall function
+uninstall_smenu() {
+    local bashrc="$HOME/.bashrc"
+
+    echo "Uninstalling smenu..."
+
+    if ! grep -q "alias smenu=" "$bashrc" 2>/dev/null; then
+        echo "⚠ No smenu alias found in $bashrc"
+        echo "Nothing to uninstall."
+        return 1
+    fi
+
+    # Remove alias and comment lines
+    sed -i '/# SSH Menu - Interactive SSH connection manager/d' "$bashrc"
+    sed -i '/alias smenu=/d' "$bashrc"
+
+    echo "✓ Removed alias from $bashrc"
+    echo ""
+    echo "Uninstallation complete!"
+    echo "Run 'source ~/.bashrc' to reload your shell configuration"
+
+    return 0
+}
+
+# Self-install function
+install_smenu() {
+    local script_path="$(realpath "${BASH_SOURCE[0]}")"
+    local bashrc="$HOME/.bashrc"
+    local alias_line="alias smenu='$script_path'"
+
+    echo "Installing smenu..."
+    echo "Script location: $script_path"
+
+    # Make script executable if it isn't already
+    if [[ ! -x "$script_path" ]]; then
+        chmod +x "$script_path"
+        echo "✓ Made script executable"
+    fi
+
+    # Check if alias already exists
+    if grep -q "alias smenu=" "$bashrc" 2>/dev/null; then
+        echo "⚠ Alias 'smenu' already exists in $bashrc"
+        read -p "Do you want to update it? (y/N) " -n 1 -r
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            echo "Installation cancelled."
+            return 1
+        fi
+        # Remove old alias
+        sed -i '/alias smenu=/d' "$bashrc"
+    fi
+
+    # Add alias to bashrc
+    echo "" >> "$bashrc"
+    echo "# SSH Menu - Interactive SSH connection manager" >> "$bashrc"
+    echo "$alias_line" >> "$bashrc"
+
+    echo "✓ Added alias to $bashrc"
+    echo ""
+    echo "Installation complete! Run one of the following:"
+    echo "  source ~/.bashrc    # Reload your bash configuration"
+    echo "  smenu               # After reloading, or in a new terminal"
+    echo ""
+    echo "Or run the script directly: $script_path"
+
+    return 0
+}
+
+# Handle command-line arguments
+case "$1" in
+    --install)
+        install_smenu
+        exit $?
+        ;;
+    --uninstall)
+        uninstall_smenu
+        exit $?
+        ;;
+    --help|-h)
+        show_help
+        exit 0
+        ;;
+    --version|-v)
+        echo "sshmenu v$VERSION"
+        exit 0
+        ;;
+    "")
+        # No arguments, continue to main menu
+        ;;
+    *)
+        echo "Unknown option: $1"
+        echo "Run 'smenu --help' for usage information"
+        exit 1
+        ;;
+esac
+
+# Check for dialog/whiptail or fall back to simple menu
+if command -v dialog &>/dev/null; then
+    MENU_TOOL="dialog"
+elif command -v whiptail &>/dev/null; then
+    MENU_TOOL="whiptail"
+else
+    MENU_TOOL="echo" # Fallback for simple text menu
+fi
+
+# Function to parse SSH config and build menu options
+get_ssh_hosts() {
+    local config_file="$HOME/.ssh/config"
+    local hosts=()
+    local i=1
+
+    # Check if the config file exists
+    if [[ ! -f "$config_file" ]]; then
+        return
+    fi
+
+    # Loop through the config file, extracting host names that are not wildcards (*)
+    while read -r line; do
+        if [[ $line =~ ^Host\ ([^\*]+)$ ]]; then
+            local host_name="${BASH_REMATCH[1]}"
+            hosts+=("$i" "$host_name")
+            ((i++))
+        fi
+    done < "$config_file"
+
+    echo "${hosts[@]}"
+}
+
+# Main menu loop
+while true; do
+    CHOICES=$(get_ssh_hosts)
+
+    # If no hosts are found, exit
+    if [[ -z "$CHOICES" ]]; then
+        echo "No SSH hosts found in ~/.ssh/config."
+        break
+    fi
+
+    if [[ "$MENU_TOOL" == "dialog" ]]; then
+        CHOICE=$(dialog --clear --menu "Select SSH Host" 15 40 10 $CHOICES 2>&1 >/dev/tty)
+    elif [[ "$MENU_TOOL" == "whiptail" ]]; then
+        CHOICE=$(whiptail --title "SSH Menu" --menu "Select SSH Host" 15 40 10 $CHOICES 3>&1 1>&2 2>&3)
+    else # Simple text menu
+        echo "Select SSH Host:"
+        echo "$CHOICES" | xargs -n2 | while read -r number host; do
+            echo "  $number) $host"
+        done
+        read -p "Enter number: " CHOICE
+    fi
+
+    if [[ -z "$CHOICE" ]]; then
+        break # User cancelled or exited
+    fi
+
+    # Map the selected number back to the host name
+    # The get_ssh_hosts function output is "1 hostA 2 hostB ..."
+    # This command grabs the second word after the selected number.
+    SELECTED_HOST=$(echo "$CHOICES" | xargs -n2 | awk -v num="$CHOICE" '$1 == num {print $2}')
+
+    if [[ -n "$SELECTED_HOST" ]]; then
+        clear
+        echo "Connecting to $SELECTED_HOST..."
+        # Use exec to replace the script process with SSH
+        # This ensures proper terminal title handling and behavior
+        exec ssh "$SELECTED_HOST"
+    else
+        echo "Invalid selection. Please try again."
+        sleep 2
+        clear
+    fi
+done
